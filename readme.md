@@ -27,7 +27,6 @@ Beacon is an enterprise AI orchestration layer that routes employee natural-lang
 15. [Local Development Setup](#15-local-development-setup)
 16. [Live Demo and Screenshots](#16-live-demo-and-screenshots)
 17. [Limitations and Future Enhancements](#17-limitations-and-future-enhancements)
-18. [Contributors and Individual Contribution](#18-contributors-and-individual-contribution)
 
 ---
 
@@ -408,7 +407,3 @@ Open `http://localhost:3000`.
 
 ---
 
-## 18. Contributors and Individual Contribution
-
-- **Team Attribution:** Developed as a team project at **Bennett University** (`Beacon — Enterprise AI Query Router`).
-- **Engineering & DevOps Hardening (Vaibhav Gupta):** Implemented API security hardening (Bearer JWT enforcement on session endpoints, rate limiting, body-size guard, sanitization, CORS/security headers), centralized error handling, bounded retries/timeouts, structured JSON logging with request IDs, `/api/health`, React `ErrorBoundary`, Pytest (`33` tests), Vitest (`8` tests), Playwright E2E (`4` tests), Docker & Docker Compose configuration, GitHub Actions CI, PII-scrubbed Sentry monitoring, and technical documentation.
