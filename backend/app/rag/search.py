@@ -1,3 +1,4 @@
+import logging
 import os
 
 from dotenv import load_dotenv
@@ -6,6 +7,9 @@ from azure.search.documents import SearchClient
 from azure.search.documents.models import VectorizedQuery
 from azure.core.credentials import AzureKeyCredential
 
+from app.core.resilience import retry_sync
+
+logger = logging.getLogger(__name__)
 
 # ============================================================
 # LOAD ENVIRONMENT
@@ -23,22 +27,44 @@ EMBEDDING_DEPLOYMENT = os.getenv(
     "AZURE_OPENAI_EMBEDDING_DEPLOYMENT"
 )
 
-
 # ============================================================
-# CLIENTS
+# CLIENTS (Lazy initialization with explicit timeout)
 # ============================================================
 
-embedding_client = AzureOpenAI(
-    api_key=OPENAI_KEY,
-    azure_endpoint=OPENAI_ENDPOINT,
-    api_version="2024-10-21"
-)
+embedding_client = None
+search_client = None
 
-search_client = SearchClient(
-    endpoint=SEARCH_ENDPOINT,
-    index_name=SEARCH_INDEX,
-    credential=AzureKeyCredential(SEARCH_KEY)
-)
+
+def _get_embedding_client():
+    global embedding_client
+    if embedding_client is None:
+        endpoint = os.getenv("AZURE_OPENAI_ENDPOINT") or OPENAI_ENDPOINT
+        key = os.getenv("AZURE_OPENAI_API_KEY") or OPENAI_KEY
+        if not endpoint or not key:
+            raise RuntimeError("Azure OpenAI embedding client is not configured")
+        embedding_client = AzureOpenAI(
+            api_key=key,
+            azure_endpoint=endpoint,
+            api_version="2024-10-21",
+            timeout=30.0,
+        )
+    return embedding_client
+
+
+def _get_search_client():
+    global search_client
+    if search_client is None:
+        endpoint = os.getenv("AZURE_SEARCH_ENDPOINT") or SEARCH_ENDPOINT
+        key = os.getenv("AZURE_SEARCH_KEY") or SEARCH_KEY
+        index_name = os.getenv("AZURE_SEARCH_INDEX") or SEARCH_INDEX
+        if not endpoint or not key or not index_name:
+            raise RuntimeError("Azure AI Search client is not configured")
+        search_client = SearchClient(
+            endpoint=endpoint,
+            index_name=index_name,
+            credential=AzureKeyCredential(key),
+        )
+    return search_client
 
 
 # ============================================================
@@ -46,9 +72,14 @@ search_client = SearchClient(
 # ============================================================
 
 def create_query_embedding(query):
-    response = embedding_client.embeddings.create(
-        model=EMBEDDING_DEPLOYMENT,
-        input=query
+    client = _get_embedding_client()
+    deployment = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT") or EMBEDDING_DEPLOYMENT
+    response = retry_sync(
+        lambda: client.embeddings.create(
+            model=deployment,
+            input=query,
+        ),
+        retries=2,
     )
     return response.data[0].embedding
 
@@ -62,38 +93,40 @@ def search_documents(query, department=None, top_k=5):
     Perform hybrid search combining BM25 keyword search and vector search
     with RRF ranking and optional department filtering.
     """
-    # Create vector for the user's question
     query_vector = create_query_embedding(query)
 
-    # Use a larger candidate pool for vector search (k=50) to allow strong RRF fusion
     vector_query = VectorizedQuery(
         vector=query_vector,
         k_nearest_neighbors=max(50, top_k * 5),
-        fields="contentVector"
+        fields="contentVector",
     )
 
-    # Department filter expression
     filter_expression = None
     if department:
         filter_expression = f"department eq '{department}'"
 
-    # Hybrid search with candidate pool retrieval
     candidate_limit = max(20, top_k * 3)
+    client = _get_search_client()
 
-    results = search_client.search(
-        search_text=query,
-        vector_queries=[vector_query],
-        filter=filter_expression,
-        top=candidate_limit,
-        select=[
-            "content",
-            "department",
-            "document_name",
-            "document_type",
-            "section",
-            "page",
-            "source"
-        ]
+    results = retry_sync(
+        lambda: list(
+            client.search(
+                search_text=query,
+                vector_queries=[vector_query],
+                filter=filter_expression,
+                top=candidate_limit,
+                select=[
+                    "content",
+                    "department",
+                    "document_name",
+                    "document_type",
+                    "section",
+                    "page",
+                    "source",
+                ],
+            )
+        ),
+        retries=2,
     )
 
     documents = []
@@ -106,10 +139,7 @@ def search_documents(query, department=None, top_k=5):
             "section": result["section"],
             "page": result["page"],
             "source": result["source"],
-            "score": result["@search.score"]
+            "score": result["@search.score"],
         })
 
-    # Return top_k results
     return documents[:top_k]
-
-

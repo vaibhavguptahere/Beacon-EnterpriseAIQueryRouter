@@ -1,8 +1,12 @@
+import logging
 import os
 
 from dotenv import load_dotenv
 from openai import AzureOpenAI
 
+from app.core.resilience import retry_sync
+
+logger = logging.getLogger(__name__)
 
 # ============================================================
 # LOAD ENVIRONMENT
@@ -16,14 +20,26 @@ CHAT_DEPLOYMENT = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT")
 
 
 # ============================================================
-# CLIENT
+# CLIENT (Lazy initialization with explicit timeout)
 # ============================================================
 
-chat_client = AzureOpenAI(
-    api_key=OPENAI_KEY,
-    azure_endpoint=OPENAI_ENDPOINT,
-    api_version="2024-10-21"
-)
+chat_client = None
+
+
+def _get_chat_client():
+    global chat_client
+    if chat_client is None:
+        endpoint = os.getenv("AZURE_OPENAI_ENDPOINT") or OPENAI_ENDPOINT
+        key = os.getenv("AZURE_OPENAI_API_KEY") or OPENAI_KEY
+        if not endpoint or not key:
+            raise RuntimeError("Azure OpenAI chat client is not configured")
+        chat_client = AzureOpenAI(
+            api_key=key,
+            azure_endpoint=endpoint,
+            api_version="2024-10-21",
+            timeout=30.0,
+        )
+    return chat_client
 
 
 # ============================================================
@@ -52,25 +68,13 @@ Rules:
 def generate_answer(query: str, retrieved_chunks: list[dict]) -> dict:
     """
     Generate a grounded answer from gpt-4.1-mini using retrieved context chunks.
-
-    Args:
-        query: The user's question.
-        retrieved_chunks: List of dicts from search_documents(), each with
-                          keys: content, document_name, page, section, score.
-
-    Returns:
-        {
-            "answer": str,
-            "sources": [{"document": str, "page": int}, ...]
-        }
     """
     if not retrieved_chunks:
         return {
             "answer": "I'm sorry, no relevant documents were found to answer your question.",
-            "sources": []
+            "sources": [],
         }
 
-    # Build context block
     context_parts = []
     for i, chunk in enumerate(retrieved_chunks, start=1):
         context_parts.append(
@@ -88,19 +92,27 @@ def generate_answer(query: str, retrieved_chunks: list[dict]) -> dict:
         f"Question: {query}"
     )
 
-    response = chat_client.chat.completions.create(
-        model=CHAT_DEPLOYMENT,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_message}
-        ],
-        temperature=0.0,
-        max_tokens=600
+    client = _get_chat_client()
+    deployment = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT") or CHAT_DEPLOYMENT
+
+    response = retry_sync(
+        lambda: client.chat.completions.create(
+            model=deployment,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_message},
+            ],
+            temperature=0.0,
+            max_tokens=600,
+        ),
+        retries=2,
     )
+
+    if not getattr(response, "choices", None) or not response.choices[0].message.content:
+        raise RuntimeError("Azure OpenAI returned an empty or malformed response")
 
     answer = response.choices[0].message.content.strip()
 
-    # Deduplicate sources preserving order
     seen = set()
     sources = []
     for chunk in retrieved_chunks:
@@ -109,10 +121,10 @@ def generate_answer(query: str, retrieved_chunks: list[dict]) -> dict:
             seen.add(key)
             sources.append({
                 "document": chunk["document_name"],
-                "page": chunk["page"]
+                "page": chunk["page"],
             })
 
     return {
         "answer": answer,
-        "sources": sources
+        "sources": sources,
     }

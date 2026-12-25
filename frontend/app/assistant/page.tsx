@@ -7,6 +7,7 @@ import { createClient } from "@/utils/supabase/client";
 import { CursorGlow } from "@/components/nexus/CursorGlow";
 import { NexusMessage } from "@/components/chat/NexusMessage";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import type { Msg } from "@/components/chat/types";
 
 const SUGGESTIONS = [
@@ -207,19 +208,40 @@ export default function AssistantPage() {
         }
       }
 
-      // 2. Fetch answer from backend
+      // 2. Fetch answer from backend with timeout protection
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
-      const res = await fetch(`${backendUrl}/api/chat`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token && { "Authorization": `Bearer ${token}` })
-        },
-        body: JSON.stringify({ message: q }),
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      let res: Response;
+      try {
+        res = await fetch(`${backendUrl}/api/chat`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token && { "Authorization": `Bearer ${token}` })
+          },
+          body: JSON.stringify({ message: q }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       setThinking(null);
+
+      if (!res.ok || !data) {
+        if (activeChatIdRef.current === currentChatId) {
+          setMessages((m) => [...m, {
+            id: ++idRef.current,
+            role: "nexus",
+            text: data?.detail || data?.error || `Request failed (${res.status}). Please try again.`,
+            evidence: [],
+            agents: ["Router Agent"]
+          }]);
+        }
+        return;
+      }
 
       if (data.success) {
         const sourcesMapped = (data.sources || []).map((s: any) => ({ source: s.title, detail: s.url }));
@@ -272,6 +294,7 @@ export default function AssistantPage() {
   };
 
   return (
+    <ErrorBoundary title="Beacon Assistant Error">
     <div className="relative flex h-[100svh] overflow-hidden bg-background">
       <CursorGlow />
       <div className="pointer-events-none absolute inset-0 grid-bg opacity-40" />
@@ -465,5 +488,6 @@ export default function AssistantPage() {
         </div>
       </main>
     </div>
+    </ErrorBoundary>
   );
 }

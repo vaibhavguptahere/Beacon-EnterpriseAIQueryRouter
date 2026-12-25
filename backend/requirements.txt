@@ -1,10 +1,13 @@
 fastapi
 uvicorn[standard]
+sentry-sdk[fastapi]
 ollama
 pydantic
 pydantic-settings
 python-dotenv
 pytest
+pytest-cov
+pytest-asyncio
 httpx
 transformers
 torch

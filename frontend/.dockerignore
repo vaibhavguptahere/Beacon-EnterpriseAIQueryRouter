@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+out/
+coverage/
+tests/
+e2e/
+playwright-report/
+test-results/
+*.tsbuildinfo
+README.md
