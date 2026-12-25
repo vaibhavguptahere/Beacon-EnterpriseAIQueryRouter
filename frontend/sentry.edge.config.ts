@@ -7,7 +7,19 @@ if (dsn) {
   Sentry.init({
     dsn,
     tracesSampleRate: 0.1,
-    sendDefaultPii: false,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      genAI: {
+        inputs: false,
+        outputs: false,
+      },
+      databaseQueryData: false,
+      stackFrameVariables: false,
+    },
     beforeSend(event) {
       return scrubSentryEvent(event as Record<string, any>) as typeof event;
     },

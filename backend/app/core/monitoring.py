@@ -55,7 +55,15 @@ def init_sentry() -> bool:
             dsn=settings.SENTRY_DSN,
             environment=settings.SENTRY_ENVIRONMENT,
             traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
-            send_default_pii=False,
+            data_collection={
+                "user_info": False,
+                "cookies": False,
+                "http_headers": False,
+                "http_bodies": [],
+                "url_query_params": False,
+                "gen_ai": {"inputs": False, "outputs": False},
+                "stack_frame_variables": False,
+            },
             before_send=scrub_sentry_event,
         )
         logger.info("Sentry monitoring initialized (environment=%s)", settings.SENTRY_ENVIRONMENT)

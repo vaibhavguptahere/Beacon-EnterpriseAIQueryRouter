@@ -115,10 +115,11 @@ def test_centralized_unhandled_exception_handler_hides_stack_trace(client):
     assert "request_id" in body
 
 
-def test_sentry_event_scrubber_strips_queries_credentials_and_pii():
+def test_sentry_event_scrubber_strips_queries_credentials_and_pii(monkeypatch):
     from app.core.monitoring import init_sentry, scrub_sentry_event
     from app.core.config import settings
 
+    monkeypatch.setattr(settings, "SENTRY_DSN", None)
     assert init_sentry() is False
     assert settings.SENTRY_DSN is None
 
